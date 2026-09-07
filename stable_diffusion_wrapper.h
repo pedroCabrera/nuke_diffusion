@@ -39,8 +39,8 @@ static const char* weight_type_names[] = {
 };
 inline std::vector<const char*> get_schedule_names() {
     std::vector<const char*> names;
-    for (int i = 0; i < SCHEDULE_COUNT; ++i) {
-        names.push_back(sd_schedule_name(scheduler_t(i)));
+    for (int i = 0; i < SCHEDULER_COUNT; ++i) {
+        names.push_back(sd_scheduler_name(scheduler_t(i)));
     }
     names.push_back(nullptr);
     return names;

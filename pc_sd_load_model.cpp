@@ -30,18 +30,20 @@ class pc_sd_load_model : public NoIop,  Executable, public model_loaderNode {
     const char* clip_vision_path = "";
     const char* t5xxl_path = "";
 
-    const char* qwen2vl_path = "";
-    const char* qwen2vl_vision_path = "";
+    const char* llm_path = "";
+    const char* llm_vision_path = "";
 
 
     const char* vae_path = "";
     const char* taesd_path = "";
     const char* control_net_path = "";
 
+    const char* lora_apply_mode = "auto";    
     const char* lora_model_dir = "";
 
     bool convert_weights = false;
     int weight_type = 0;
+    const char* tensor_type_rules = ""; // (example: \"^vae\\.=f16,model\\.=q8_0\")
 
     bool vae_decode_only = false;
     bool offload_params_to_cpu = true;
@@ -57,7 +59,7 @@ class pc_sd_load_model : public NoIop,  Executable, public model_loaderNode {
     bool chroma_use_dit_mask = true;
     bool chroma_use_t5_mask = false;
     int chroma_t5_mask_pad = 1;
-    float flow_shift;
+    float flow_shift = -1.0f;
 
     sd_ctx_t* sd_ctx ;
 
@@ -102,8 +104,8 @@ public:
             sd_ctx_params.clip_g_path = clip_g_path;
             sd_ctx_params.clip_vision_path = clip_vision_path;
             sd_ctx_params.t5xxl_path = t5xxl_path;
-            sd_ctx_params.qwen2vl_path = qwen2vl_path;
-            sd_ctx_params.qwen2vl_vision_path = qwen2vl_vision_path;
+            sd_ctx_params.llm_path = llm_path;
+            sd_ctx_params.llm_vision_path = llm_vision_path;
             sd_ctx_params.diffusion_model_path = diffusion_model_path;
             sd_ctx_params.high_noise_diffusion_model_path = high_noise_diffusion_model_path;
             sd_ctx_params.vae_path = vae_path;
@@ -112,22 +114,27 @@ public:
             sd_ctx_params.lora_model_dir = lora_model_dir;
             sd_ctx_params.embedding_dir = embedding_dir;
             sd_ctx_params.photo_maker_path = photo_maker_path;
+            sd_ctx_params.tensor_type_rules = tensor_type_rules;
             sd_ctx_params.vae_decode_only = vae_decode_only;
             sd_ctx_params.free_params_immediately = false;
             sd_ctx_params.n_threads = n_threads;
             sd_ctx_params.wtype = SD_TYPE_COUNT;//wtype;
             sd_ctx_params.rng_type = CUDA_RNG;
+            sd_ctx_params.sampler_rng_type = CUDA_RNG;
+            sd_ctx_params.prediction = DEFAULT_PRED;
+            sd_ctx_params.lora_apply_mode = str_to_lora_apply_mode(lora_apply_mode);
             sd_ctx_params.offload_params_to_cpu = offload_params_to_cpu;
             sd_ctx_params.keep_clip_on_cpu = keep_clip_on_cpu;
             sd_ctx_params.keep_control_net_on_cpu = keep_control_net_on_cpu;
             sd_ctx_params.keep_vae_on_cpu = keep_vae_on_cpu;
             sd_ctx_params.diffusion_flash_attn = diffusion_flash_attn;
+            sd_ctx_params.tae_preview_only = true;
             sd_ctx_params.diffusion_conv_direct = diffusion_conv_direct;
             sd_ctx_params.vae_conv_direct = vae_conv_direct;
             sd_ctx_params.chroma_use_dit_mask = chroma_use_dit_mask;
             sd_ctx_params.chroma_use_t5_mask = chroma_use_t5_mask;
             sd_ctx_params.chroma_t5_mask_pad = chroma_t5_mask_pad;
-            sd_ctx_params.flow_shift = INFINITY;//flow_shift;
+            sd_ctx_params.flow_shift = flow_shift > 0 ? flow_shift : INFINITY;
 
             sd_ctx = new_sd_ctx(&sd_ctx_params);
             
@@ -135,25 +142,6 @@ public:
                 printf("new_sd_ctx_t failed\n");
             }  
         }
-    }
-
-    const int get_weight_type(int  type){
-        //
-        if (type == 0) {
-            return SD_TYPE_F32;
-        } else if (type == 1) {
-            return SD_TYPE_F16;
-        } else if (type == 2) {
-            return SD_TYPE_Q4_0;
-        } else if (type == 3) {
-            return SD_TYPE_Q4_1;
-        } else if (type == 4) {
-            return SD_TYPE_Q5_0;
-        } else if (type == 5) {
-            return SD_TYPE_Q5_1;
-        } else if (type == 6) {
-            return SD_TYPE_Q8_0;
-        };
     }
 
     void _validate(bool for_real)
@@ -175,31 +163,49 @@ public:
     void knobs(Knob_Callback f) override {
     const char* renderScript = "nuke.execute(nuke.thisNode(), nuke.frame(), nuke.frame(), 1)";
     PyScript_knob(f, renderScript, "Load Model");
-    Bool_knob(f, &debug_mode, "debug_mode", "debug_mode");    
+    Tooltip(f, "Load the model.");
+    Bool_knob(f, &debug_mode, "debug_mode", "debug_mode");
+    Tooltip(f, "Enable debug mode.");    
     SetFlags(f, Knob::STARTLINE );     
     Bool_knob(f, &clear_ctxt,"clear","clear");
+    Tooltip(f, "Clear the context.");
 
     BeginGroup(f, "Model Files");
     File_knob(f, &model_path, "model", "model");
+    Tooltip(f, "Path to full model.");
     File_knob(f, &diffusion_model_path, "diffusion_model", "diffusion_model");
+    Tooltip(f, "Path to the standalone diffusion model.");
     File_knob(f, &high_noise_diffusion_model_path, "high_noise_diffusion_model", "high_noise_diffusion_model");
+    Tooltip(f, "Path to the standalone high noise diffusion model.");
 
     File_knob(f, &clip_l_path, "clip_l", "clip_l");
+    Tooltip(f, "Path to the clip-l text encoder.");
     File_knob(f, &clip_g_path, "clip_g", "clip_g");
+    Tooltip(f, "Path to the clip-g text encoder.");
     File_knob(f, &clip_vision_path, "clip_vision", "clip_vision");
+    Tooltip(f, "Path to the clip-vision encoder.");
     File_knob(f, &t5xxl_path, "t5xxl", "t5xxl");
+    Tooltip(f, "Path to the t5xxl text encoder.");
 
-    File_knob(f, &qwen2vl_path, "qwen2vl", "qwen2vl");
-    File_knob(f, &qwen2vl_vision_path, "qwen2vl_vision", "qwen2vl_vision");
+    File_knob(f, &llm_path, "llm", "llm");
+    Tooltip(f, "Path to the llm text encoder. For example: (qwenvl2.5 for qwen-image, mistral-small3.2 for flux2, ...).");
+    File_knob(f, &llm_vision_path, "llm_vision", "llm_vision");
+    Tooltip(f, "Path to the llm vit.");
 
     File_knob(f, &vae_path, "vae", "vae");
+    Tooltip(f, "Path to standalone vae model.");
     File_knob(f, &taesd_path, "taesd", "taesd");
+    Tooltip(f, "Path to taesd. Using Tiny AutoEncoder for fast decoding (low quality).");
     File_knob(f, &control_net_path, "controlnet", "controlnet");
+    Tooltip(f, "Path to control net model.");
 
     File_knob(f, &lora_model_dir, "lora_models_directory", "lora_models_directory");
+    Tooltip(f, "Lora model directory.");
 
     File_knob(f, &embedding_dir, "embedding_dir", "embedding_dir");
+    Tooltip(f, "Embeddings directory.");
     File_knob(f, &photo_maker_path, "photo_maker_path", "photo_maker_path");
+    Tooltip(f, "Path to PHOTOMAKER model.");
     
 
     EndGroup(f);
@@ -210,41 +216,54 @@ public:
     BeginGroup(f, "Optimization");
 
     Int_knob(f, &n_threads, "n_threads", "n_threads"); 
+    Tooltip(f, "Number of threads to use during computation (default: -1). If threads <= 0, then threads will be set to the number of CPU physical cores."); 
     SetFlags(f, Knob::STARTLINE );
 
-    Bool_knob(f, &convert_weights, "convert_weights", "convert_weights");
-    SetFlags(f, Knob::STARTLINE ); 
-    Enumeration_knob(f, &weight_type, weight_type_names, "weight_type", "weight_type"); 
+    //Bool_knob(f, &convert_weights, "convert_weights", "convert_weights");
+    //Tooltip(f, "Convert weights.");
+    //SetFlags(f, Knob::STARTLINE ); 
+    //Enumeration_knob(f, &weight_type, weight_type_names, "weight_type", "weight_type"); 
+    //Tooltip(f, "Weight type."); 
     
     Bool_knob(f, &offload_params_to_cpu, "offload_params_to_cpu", "offload_params_to_cpu");
+    Tooltip(f, "Offload params to cpu after generation ( recomended ).");
     SetFlags(f, Knob::STARTLINE );    
     Bool_knob(f, &keep_clip_on_cpu, "keep_clip_on_cpu", "keep_clip_on_cpu");
+    Tooltip(f, "Keep clip on cpu.");
     SetFlags(f, Knob::STARTLINE ); 
     Bool_knob(f, &keep_control_net_on_cpu, "keep_control_net_on_cpu", "keep_control_net_on_cpu");
+    Tooltip(f, "Keep control net on cpu.");
     SetFlags(f, Knob::STARTLINE ); 
     Bool_knob(f, &keep_vae_on_cpu, "keep_vae_on_cpu", "keep_vae_on_cpu");    
+    Tooltip(f, "Keep vae on cpu.");    
     SetFlags(f, Knob::STARTLINE );
 
     Bool_knob(f, &diffusion_flash_attn, "diffusion_flash_attn", "diffusion_flash_attn");    
+    Tooltip(f, "Diffusion flash attention.");    
     SetFlags(f, Knob::STARTLINE ); 
 
     Bool_knob(f, &diffusion_conv_direct, "diffusion_conv_direct", "diffusion_conv_direct");    
+    Tooltip(f, "use ggml_conv2d_direct in the diffusion model.");    
     SetFlags(f, Knob::STARTLINE ); 
     Bool_knob(f, &vae_conv_direct, "vae_conv_direct", "vae_conv_direct");    
+    Tooltip(f, "use ggml_conv2d_direct in the vae model.");    
     SetFlags(f, Knob::STARTLINE ); 
     EndGroup(f);
     BeginGroup(f, "Advanced Chroma Options");
     SetFlags(f, Knob::STARTLINE );
     Bool_knob(f, &chroma_use_dit_mask, "chroma_use_dit_mask", "chroma_use_dit_mask");    
+    Tooltip(f, "Chroma use dit mask.");    
     SetFlags(f, Knob::STARTLINE );
     Bool_knob(f, &chroma_use_t5_mask, "chroma_use_t5_mask", "chroma_use_t5_mask");    
+    Tooltip(f, "Chroma use t5 mask.");    
     SetFlags(f, Knob::STARTLINE );
     Int_knob(f, &chroma_t5_mask_pad, "chroma_t5_mask_pad", "chroma_t5_mask_pad");    
+    Tooltip(f, "T5 mask pad size of chroma.");    
     SetFlags(f, Knob::STARTLINE );
     EndGroup(f);
 
-    //Float_knob(f, &flow_shift, "flow_shift", "flow_shift");    
-    //SetFlags(f, Knob::STARTLINE );
+    Float_knob(f, &flow_shift, "flow_shift", "flow_shift");    
+    SetFlags(f, Knob::STARTLINE );
     }
     
   const char* Class() const { return desc.name; };

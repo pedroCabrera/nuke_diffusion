@@ -72,6 +72,13 @@ class pc_sd_inference : public Iop, Executable{
     float high_noise_slg_layer_start = 0.01f;
     float high_noise_slg_layer_end = 0.2f;
 
+    // Easy Cache
+    sd_easycache_params_t easycache_params;
+    bool easycache_enabled         = false;
+    float easycache_reuse_threshold = 0.2f;
+    float easycache_start_percent   = 0.15f;
+    float easycache_end_percent     = 0.95f;
+
     // ControlNet
     float control_strength = 0.9;
     // Photo Maker
@@ -88,6 +95,8 @@ class pc_sd_inference : public Iop, Executable{
     const char* temp_path = "[python -execlocal {import tempfile;ret = tempfile.gettempdir()+'/pc_nuke_diffusion'}]";
 
     bool use_init_image_as_ref = false;
+    bool increase_ref_index = false;
+    bool auto_resize_ref_image = true;
 
     sd_image_t* results = NULL;
     int num_results = 1;
@@ -254,11 +263,16 @@ public:
             if (high_noise_sample_params.guidance.img_cfg < 0.0f) {
                 high_noise_sample_params.guidance.img_cfg = high_noise_sample_params.guidance.txt_cfg;
             }
-
+            // VAE Tiling params
             vae_tiling_params.enabled = vae_tiling;
             vae_tiling_params.tile_size_x = tile_size;
             vae_tiling_params.tile_size_y = tile_size;
             vae_tiling_params.target_overlap = tile_overlap;
+            // Easy Cache params
+            easycache_params.enabled = easycache_enabled;
+            easycache_params.reuse_threshold = easycache_reuse_threshold;
+            easycache_params.start_percent = easycache_start_percent;
+            easycache_params.end_percent = easycache_end_percent;
 
             printf("Cleaning Cached Results\n");
             if (results != NULL) {
@@ -268,7 +282,7 @@ public:
                 }}
             free(results);
             results = NULL;
-
+            // Set format
             cached_format_w = format_w;
             cached_format_y = format_y;
             num_results = 1;
@@ -313,7 +327,8 @@ public:
                 img_gen_params.init_image = sample_init_image;
                 img_gen_params.ref_images = ref_images.data();
                 img_gen_params.ref_images_count = (int)ref_images.size();
-                img_gen_params.increase_ref_index = false;//params.increase_ref_index;
+                img_gen_params.auto_resize_ref_image = auto_resize_ref_image;
+                img_gen_params.increase_ref_index = increase_ref_index;
                 img_gen_params.mask_image = mask_image;
                 img_gen_params.width = format_w;
                 img_gen_params.height = format_y;
@@ -329,7 +344,8 @@ public:
                     pm_id_embed_path,
                     pm_style_strength,
                 },                  
-                img_gen_params.vae_tiling_params = vae_tiling_params;     
+                img_gen_params.vae_tiling_params = vae_tiling_params;
+                img_gen_params.easycache = easycache_params;
                 printf("Generating Image\n");
                 results     = generate_image(sd_ctx, &img_gen_params);
             }else if (mode == VID_GEN){
@@ -350,9 +366,10 @@ public:
                 vid_gen_params.moe_boundary = moe_boundary;
                 vid_gen_params.strength = strength;
                 vid_gen_params.seed = seed;
-                vid_gen_params.vace_strength = vace_strength;                
                 vid_gen_params.video_frames = num_results;
-
+                vid_gen_params.vace_strength = vace_strength;
+                vid_gen_params.easycache = easycache_params;
+                printf("Generating Video\n");
                 results     = generate_video(sd_ctx, &vid_gen_params, &num_results);
             }
 
@@ -434,6 +451,7 @@ public:
     void knobs(Knob_Callback f)
     {
         Enumeration_knob(f, &mode, modes_str, "mode", "mode");
+        Tooltip(f, "Inference Mode ");
         Enumeration_knob(f, &video_mode, video_modes_str, "video_mode", "video_mode");
         //const char* renderScript = "nuke.execute(nuke.thisNode(), nuke.frame(), nuke.frame(), 1)";
         const char* renderScript =  "n = nuke.thisNode()\n"
@@ -451,14 +469,18 @@ public:
         ClearFlags(f, Knob::SLIDER | Knob::MAGNITUDE);
         
         MultiInt_knob(f, frame_range, 2, "frame_range", "frame_range");
+        Tooltip(f, "Frame range for video generation.");
 
         Int_knob(f, &output_index, "output_index", "output_index");
+        Tooltip(f, "Index of the result to display.");
         SetFlags(f, Knob::SLIDER);
 
         BeginGroup(f, "Temp Files");
         Bool_knob(f, &temp_save, "save_temporal_files", "save_temporal_files");
+        Tooltip(f, "Save temporal files during generation.");
         SetFlags(f, Knob::STARTLINE );  
         File_knob(f, &temp_path, "temp_path", "temp_path");
+        Tooltip(f, "Path to save temporal files.");
         SetFlags(f, Knob::STARTLINE );
         EndGroup(f);
 
@@ -469,66 +491,110 @@ public:
 
         BeginGroup(f, "Sample Params");
         Bool_knob(f, &use_init_image_as_ref, "use_init_image_as_ref", "use_init_image_as_ref");
+        Tooltip(f, "Use the init image as a reference image.");
         SetFlags(f, Knob::STARTLINE );
-
+        Bool_knob(f, &auto_resize_ref_image, "auto_resize_ref_image", "auto_resize_ref_image");
+        Tooltip(f, "Automatically resize reference images.");
+        SetFlags(f, Knob::STARTLINE );
+        Bool_knob(f, &increase_ref_index, "increase_ref_index", "increase_ref_index");
+        Tooltip(f, "automatically increase the indices of references images based on the order they are connected (starting with 1).");
+        SetFlags(f, Knob::STARTLINE );
+        
         Enumeration_knob(f, &sample_method, sample_method_names.data(), "sample_method", "sample_method");   
         Enumeration_knob(f, &schedule, schedule_names.data(), "schedule", "schedule");  
 
         Int_knob(f, &sample_steps, "sample_steps", "sample_steps");
+        Tooltip(f, "Number of sample steps (default: 20).");
         SetFlags(f, Knob::SLIDER);
     
         Int_knob(f, &seed, "seed", "seed");
+        Tooltip(f, "Random number generator seed (default: -1 for random).");
         SetFlags(f, Knob::SLIDER);
 
         Float_knob(f, &txt_cfg, "txt_cfg", "txt_cfg");
+        Tooltip(f, "Unconditional guidance scale (default: 7.0).");
         Float_knob(f, &img_cfg, "img_cfg", "img_cfg");
+        Tooltip(f, "Image guidance scale for inpaint or instruct-pix2pix models (default: same as --cfg-scale).");
         Float_knob(f, &guidance, "guidance", "guidance");
+        Tooltip(f, "Distilled guidance scale for models with guidance input (default: 3.5).");
         Float_knob(f, &strength, "strength", "strength");
+        Tooltip(f, "Strength for noising/unnoising (default: 0.75).");
         SetRange(f, 0.0, 1.0);
 
         Int_knob(f, &clip_skip, "clip_skip", "clip_skip");
+        Tooltip(f, "Ignore last layers of CLIP network; 1 ignores none, 2 ignores one layer (default: -1). <= 0 represents unspecified, will be 1 for SD1.x, 2 for SD2.x.");
         EndGroup(f);
 
         BeginGroup(f, "High Noise Params");
         Int_knob(f, &high_noise_sample_steps, "high_noise_sample_steps", "high_noise_sample_steps");
+        Tooltip(f, "(high noise) number of sample steps (default: -1 = auto).");
         SetFlags(f, Knob::SLIDER);            
         Float_knob(f, &high_noise_txt_cfg, "high_noise_txt_cfg", "high_noise_txt_cfg");
+        Tooltip(f, "(high noise) unconditional guidance scale (default: 7.0).");
         Float_knob(f, &high_noise_img_cfg, "high_noise_img_cfg", "high_noise_img_cfg");
+        Tooltip(f, "(high noise) image guidance scale for inpaint or instruct-pix2pix models (default: same as --cfg-scale).");
         Float_knob(f, &high_noise_guidance, "high_noise_guidance", "high_noise_guidance");
+        Tooltip(f, "(high noise) distilled guidance scale for models with guidance input (default: 3.5).");
         EndGroup(f);
 
         BeginGroup(f, "skip layer guidance (SLG)");
         Float_knob(f, &slg_scale, "slg_scale", "slg_scale");
+        Tooltip(f, "Skip layer guidance (SLG) scale, only for DiT models: (default: 0). 0 means disabled, a value of 2.5 is nice for sd3.5 medium.");
         Float_knob(f, &slg_layer_start, "slg_layer_start", "slg_layer_start");
+        Tooltip(f, "SLG enabling point (default: 0.01).");
         Float_knob(f, &slg_layer_end, "slg_layer_end", "slg_layer_end");
+        Tooltip(f, "SLG disabling point (default: 0.2).");
 
         Float_knob(f, &high_noise_slg_scale, "high_noise_slg_scale", "high_noise_slg_scale");
+        Tooltip(f, "(high noise) skip layer guidance (SLG) scale, only for DiT models: (default: 0).");
         Float_knob(f, &high_noise_slg_layer_start, "high_noise_slg_layer_start", "high_noise_slg_layer_start");
+        Tooltip(f, "(high noise) SLG enabling point (default: 0.01).");
         Float_knob(f, &high_noise_slg_layer_end, "high_noise_slg_layer_end", "high_noise_slg_layer_end");
+        Tooltip(f, "(high noise) SLG disabling point (default: 0.2).");
         EndGroup(f);
 
 
         BeginGroup(f, "Wan Video");
         Float_knob(f, &vace_strength, "vace_strength", "vace_strength");
+        Tooltip(f, "Wan vace strength.");
         SetFlags(f, Knob::SLIDER);
         Float_knob(f, &moe_boundary, "moe_boundary", "moe_boundary");
+        Tooltip(f, "Timestep boundary for Wan2.2 MoE model. (default: 0.875). Only enabled if `--high-noise-steps` is set to -1.");
         SetFlags(f, Knob::SLIDER);
-
         EndGroup(f);
   
         //Float_knob(f, &pm_style_strength, "photomaker_style_strength", "photomaker_style_strength");
         BeginGroup(f, "VAE Tiling");
         Bool_knob(f, &vae_tiling, "vae_tiling", "vae_tiling");
+        Tooltip(f, "Process vae in tiles to reduce memory usage.");
         SetFlags(f, Knob::STARTLINE );
         Int_knob(f, &tile_size, "vae_tile_size", "vae_tile_size");
+        Tooltip(f, "Tile size for VAE tiling.");
         SetFlags(f, Knob::SLIDER);
         Float_knob(f, &tile_overlap, "vae_tile_overlap", "vae_tile_overlap");
+        Tooltip(f, "Tile overlap for vae tiling, in fraction of tile size (default: 0.5).");
         SetFlags(f, Knob::SLIDER);
+        SetRange(f, 0.0, 1.0);
+        EndGroup(f);
+
+        BeginGroup(f, "Easy Cache");
+        Bool_knob(f, &easycache_enabled, "easycache_enabled", "easycache_enabled");
+        Tooltip(f, "Enable EasyCache.");
+        SetFlags(f, Knob::STARTLINE );
+        Float_knob(f, &easycache_reuse_threshold, "easycache_reuse_threshold", "easycache_reuse_threshold");
+        Tooltip(f, "EasyCache reuse threshold.");
+        SetRange(f, 0.0, 1.0);
+        Float_knob(f, &easycache_start_percent, "easycache_start_percent", "easycache_start_percent");
+        Tooltip(f, "EasyCache start percent.");
+        SetRange(f, 0.0, 1.0);
+        Float_knob(f, &easycache_end_percent, "easycache_end_percent", "easycache_end_percent");
+        Tooltip(f, "EasyCache end percent.");
         SetRange(f, 0.0, 1.0);
         EndGroup(f);
 
         BeginGroup(f, "ControlNet");    
         Float_knob(f, &control_strength, "control_strength", "control_strength");
+        Tooltip(f, "Strength to apply Control Net (default: 0.9). 1.0 corresponds to full destruction of information in init image.");
         EndGroup(f);
 
         Int_knob(f, &token_, "token", "");               // Force update when changed

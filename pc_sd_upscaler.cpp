@@ -20,7 +20,7 @@ class pc_sd_upscaler : public PlanarIop {
 
     double format_w, format_y;
     int upscale_factor = 4;
-    bool offload_params_to_cpu = false;
+    bool offload_params_to_cpu = true;
     bool diffusion_conv_direct  = false;
     int upscale_tile = 128;
 
@@ -146,17 +146,23 @@ public:
     void knobs(Knob_Callback f)
     {
         Button(f, "reload_model", "Reload Model");
+        Tooltip(f, "Reload the upscaler model.");
         SetFlags(f, Knob::STARTLINE );
 
         File_knob(f, &model_path, "model_path", "model_path" );
+        Tooltip(f, "Path to esrgan model.");
         SetFlags(f, Knob::STARTLINE );
         Int_knob(f, &upscale_factor, "upscale_factor", "upscale_factor");
+        Tooltip(f, "Upscale factor.");
         SetFlags(f, Knob::READ_ONLY);
         Int_knob(f, &upscale_tile, "upscale_tile", "upscale_tile");
+        Tooltip(f, "Tile size for ESRGAN upscaling (default: 128).");
          SetFlags(f, Knob::STARTLINE );
         Bool_knob(f, &offload_params_to_cpu, "offload_params_to_cpu", "offload_params_to_cpu");
+        Tooltip(f, "Offload params to cpu after genearation ( recomended ).");
         SetFlags(f, Knob::STARTLINE );
         Bool_knob(f, &diffusion_conv_direct, "diffusion_conv_direct", "diffusion_conv_direct");
+        Tooltip(f, "use ggml_conv2d_direct in the diffusion model.");
         SetFlags(f, Knob::STARTLINE );
 
     }    

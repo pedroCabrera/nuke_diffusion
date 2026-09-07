@@ -19,7 +19,7 @@ message(STATUS "SD_VULKAN: ${SD_VULKAN}")
 message(STATUS "SD_CUDA: ${SD_CUDA}")
 #set(GGML_CUDA ${NK_CUDA})
 #set(GGML_VULKAN ${NK_VULKAN})
-
+add_definitions(-DGGML_MAX_NAME=128)
 
 if(MSVC)
   add_compile_options(

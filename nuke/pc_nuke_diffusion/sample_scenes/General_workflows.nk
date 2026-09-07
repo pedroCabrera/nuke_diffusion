@@ -1,0 +1,100 @@
+#! C:/Program Files/Nuke15.2v4/nuke-15.2.4.dll -nx
+version 15.2 v4
+define_window_layout_xml {<?xml version="1.0" encoding="UTF-8"?>
+<layout version="1.0">
+    <window x="0" y="0" w="1917" h="1000" screen="0">
+        <splitter orientation="1">
+            <split size="1344"/>
+            <splitter orientation="1">
+                <split size="670"/>
+                <dock id="" activePageId="Viewer.1">
+                    <page id="Viewer.1"/>
+                </dock>
+                <split size="670"/>
+                <dock id="" activePageId="DAG.1" focus="true">
+                    <page id="DAG.1"/>
+                </dock>
+            </splitter>
+            <split size="569"/>
+            <splitter orientation="2">
+                <split size="672"/>
+                <dock id="" activePageId="Properties.1">
+                    <page id="Properties.1"/>
+                </dock>
+                <split size="286"/>
+                <dock id="" activePageId="uk.co.thefoundry.scripteditor.1">
+                    <page id="uk.co.thefoundry.scripteditor.1"/>
+                </dock>
+            </splitter>
+        </splitter>
+    </window>
+</layout>
+}
+Root {
+ inputs 0
+ name F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/nuke/pc_nuke_diffusion/sample_scenes/General_workflows.nk
+ format "2048 1556 0 0 2048 1556 1 2K_Super_35(full-ap)"
+ proxy_type scale
+ proxy_format "1024 778 0 0 1024 778 1 1K_Super_35(full-ap)"
+ colorManagement OCIO
+ OCIO_config aces_1.2
+ defaultViewerLUT "OCIO LUTs"
+ workingSpaceLUT scene_linear
+ monitorLut "sRGB (ACES)"
+ monitorOutLUT "sRGB (ACES)"
+ int8Lut matte_paint
+ int16Lut texture_paint
+ logLut compositing_log
+ floatLut scene_linear
+}
+Read {
+ inputs 0
+ file_type png
+ file F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/packages/stable-diffusion.cpp/assets/flux/flux1-dev-q8_0.png
+ format "512 512 0 0 512 512 1 square_512"
+ origset true
+ colorspace color_picking
+ name Read1
+ xpos -246
+ ypos -372
+}
+OCIOColorSpace {
+ in_colorspace scene_linear
+ out_colorspace color_picking
+ name OCIOColorSpace1
+ xpos -246
+ ypos -241
+}
+set N497dd200 [stack 0]
+Viewer {
+ frame_range 1-100
+ viewerProcess "Raw (ACES)"
+ monitorOutNDISenderName "NukeX - General_workflows - Viewer1"
+ name Viewer1
+ xpos -40
+ ypos -9
+}
+pc_sd_load_model {
+ inputs 0
+ diffusion_model F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/nuke/pc_nuke_diffusion/models/QWEN/Qwen_Image_Edit-Q8_0.gguf
+ llm F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/nuke/pc_nuke_diffusion/models/QWEN/qwen_2.5_vl_7b.safetensors
+ vae F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/nuke/pc_nuke_diffusion/models/QWEN/qwen_image_vae.safetensors
+ lora_models_directory F:/pedro/ENVIRONMENTS/pc_nuke_diffusion/nuke/pc_nuke_diffusion/models/QWEN/loras/
+ name pc_sd_load_QWEN_EDIT
+ xpos -400
+ ypos -137
+}
+push $N497dd200
+pc_sd_inference {
+ inputs 2
+ prompt "change 'flux.cpp' to 'edit.cpp't<lora:Qwen-Image-Edit-Lightning-8steps-V1.0:1>"
+ use_init_image_as_ref true
+ sample_steps 8
+ seed 1.118877715e+15
+ txt_cfg 2.5
+ "High Noise Params" 0
+ "skip layer guidance (SLG)" 0
+ name pc_sd_inference1
+ xpos -246
+ ypos -87
+}
